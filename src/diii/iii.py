@@ -2,11 +2,13 @@ import asyncio
 import logging
 import time
 import os
+from typing import List
 
 import serial
 import serial.tools.list_ports
 
 from diii.exceptions import DeviceNotFoundError
+from diii.osc import osc_client_manager
 
 
 logger = logging.getLogger(__name__)
@@ -146,6 +148,66 @@ class Deviceiii:
                     continue
                 evt = t3[0]
                 args = t3[2].rstrip(')').split(',')
-                self.raise_event('iii_event', line, evt, args)
+                
+                # Handle OSC commands
+                if evt.startswith('osc_'):
+                    self.handle_osc_command(evt, args)
+                else:
+                    self.raise_event('iii_event', line, evt, args)
         elif len(line) > 0:
             self.raise_event('iii_output', line)
+            
+    def handle_osc_command(self, evt: str, args: List[str]):
+        """Handle OSC-specific commands"""
+        try:
+            if evt == 'osc_tx_setup_dest':
+                if len(args) >= 3:
+                    dest_index = int(args[0])
+                    host = args[1].strip()
+                    port = int(args[2])
+                    osc_client_manager.setup_destination(dest_index, host, port)
+                    logger.info(f"OSC destination {dest_index} setup: {host}:{port}")
+                    
+            elif evt == 'osc_tx_setup_path':
+                if len(args) >= 3:
+                    path_index = int(args[0])
+                    format_str = args[1].strip()
+                    path = args[2].strip()
+                    osc_client_manager.setup_path(path_index, format_str, path)
+                    logger.info(f"OSC path {path_index} setup: {path} ({format_str})")
+                    
+            elif evt == 'osc_rx_register':
+                if len(args) >= 3:
+                    function = args[0].strip()
+                    path = args[1].strip()
+                    format_str = args[2].strip()
+                    # Note: Handler registration is now handled by the server
+                    logger.info(f"OSC handler registration: {path} -> {function} ({format_str})")
+                    
+            elif evt == 'osc_tx':
+                if len(args) >= 2:
+                    dest_index = int(args[0])
+                    # Parse data array - this is a simplified version
+                    data_str = ','.join(args[1:])
+                    logger.info(f"OSC transmit to dest {dest_index}: {data_str}")
+                    
+                    # Try to send actual OSC message if we have a path
+                    path = osc_client_manager.get_path(1)  # Default to path index 1
+                    if path:
+                        osc_client_manager.send_message(dest_index, path.path, data_str)
+                    
+            elif evt == 'osc_tx_dest':
+                if len(args) >= 3:
+                    dest_index = int(args[0])
+                    path_index = int(args[1])
+                    data_str = ','.join(args[2:])
+                    logger.info(f"OSC transmit to dest {dest_index}, path {path_index}: {data_str}")
+                    
+                    # Try to send actual OSC message
+                    path = osc_client_manager.get_path(path_index)
+                    if path:
+                        osc_client_manager.send_message(dest_index, path.path, data_str)
+                    
+        except (ValueError, IndexError) as e:
+            logger.error(f"Error parsing OSC command {evt}: {e}")
+            logger.error(f"Args: {args}")

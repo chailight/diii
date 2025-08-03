@@ -34,6 +34,7 @@ setup(
         "pyusb",
         "requests",
         "websockets>=9.1",
+        "python-osc>=1.7.4",
         "setuptools",
         "setuptools_scm",
         "setuptools_scm_git_archive",

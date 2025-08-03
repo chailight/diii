@@ -17,7 +17,7 @@ from diii import repl as diii_repl
 @click.pass_context
 @click.version_option(__version__)
 def cli(ctx):
-    """ Terminal interface for iii devices """
+    """ Terminal interface for iii devices with OSC support """
     if ctx.invoked_subcommand is None:
         ctx.invoke(repl)
 

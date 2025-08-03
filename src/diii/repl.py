@@ -28,8 +28,13 @@ from prompt_toolkit.widgets import TextArea
 from prompt_toolkit.layout.controls import FormattedTextControl
 from prompt_toolkit.layout.menus import CompletionsMenu
 
+import diii 
 from diii.iii import Deviceiii
+print("Using diii.iii from:", diii.iii.__file__)
 from diii.server import DiiiServer
+print("Using diii.server from:", diii.server.__file__)
+from diii.osc import osc_client_manager
+print("Using diii.osc from:", diii.osc.__file__)
 
 
 logger = logging.getLogger(__name__)
@@ -44,6 +49,12 @@ diii_help = """
  u            upload previous file
  p            print current script
  q            quit
+ OSC commands (for testing):
+ ^^^osc_tx_setup_dest(index,host,port)
+ ^^^osc_tx_setup_path(index,format,path)
+ ^^^osc_rx_register(function,path,format)
+ ^^^osc_tx(dest,data)
+ ^^^osc_tx_dest(dest,path,data)
 """
 
 last_script = ''
@@ -260,6 +271,12 @@ class DiiiRepl(UiPage):
         if len(parts) == 0:
             return
         c = parts[0]
+        
+        # Handle OSC commands locally (for testing without device support)
+        if cmd.startswith('^^^osc_'):
+            self.handle_osc_command_local(cmd)
+            return
+        
         if c == 'u':
             run_func = self.iii.upload
             global last_script
@@ -286,14 +303,91 @@ class DiiiRepl(UiPage):
         else:
             self.iii.writeline(cmd)
 
-    def iii_event(self, line, event, args):
-        if event == 'stream' or event == 'change':
-            ch_str, val = args
-            ch = int(ch_str)
-            if ch >= 1 and ch <= 2:
-                self.output_to_field(self.captures[ch - 1], f'\ninput[{ch}] = {val}\n')
-        else:
-            self.output(f'^^{event}({", ".join(args)})')
+    def handle_osc_command_local(self, cmd):
+        """Handle OSC commands locally for testing purposes"""
+        try:
+            # Remove the ^^^ prefix
+            osc_cmd = cmd[3:]
+            
+            # Parse the command
+            if '(' in osc_cmd and osc_cmd.endswith(')'):
+                func_name = osc_cmd[:osc_cmd.find('(')]
+                args_str = osc_cmd[osc_cmd.find('(')+1:osc_cmd.rfind(')')]
+                args = [arg.strip() for arg in args_str.split(',')]
+                
+                # Handle different OSC commands
+                if func_name == 'osc_tx_setup_dest':
+                    if len(args) >= 3:
+                        dest_index = int(args[0])
+                        host = args[1].strip().strip('"')
+                        port = int(args[2])
+                        osc_client_manager.setup_destination(dest_index, host, port)
+                        self.output(f'OSC: {func_name}({", ".join(args)})\n')
+                        self.output(f'✓ OSC destination {dest_index} setup: {host}:{port}\n')
+                        
+                elif func_name == 'osc_tx_setup_path':
+                    if len(args) >= 3:
+                        path_index = int(args[0])
+                        format_str = args[1].strip().strip('"')
+                        path = args[2].strip().strip('"')
+                        osc_client_manager.setup_path(path_index, format_str, path)
+                        self.output(f'OSC: {func_name}({", ".join(args)})\n')
+                        self.output(f'✓ OSC path {path_index} setup: {path} ({format_str})\n')
+                        
+                elif func_name == 'osc_rx_register':
+                    if len(args) >= 3:
+                        function = args[0].strip().strip('"')
+                        path = args[1].strip().strip('"')
+                        format_str = args[2].strip().strip('"')
+                        # Note: Handler registration is now handled by the server
+                        self.output(f'OSC: {func_name}({", ".join(args)})\n')
+                        self.output(f'✓ OSC handler registration: {path} -> {function} ({format_str})\n')
+                        
+                elif func_name == 'osc_tx':
+                    if len(args) >= 2:
+                        dest_index = int(args[0])
+                        data_str = ','.join(args[1:])
+                        self.output(f'OSC: {func_name}({", ".join(args)})\n')
+                        self.output(f'✓ OSC transmit to dest {dest_index}: {data_str}\n')
+                        
+                        # Try to send actual OSC message if we have a path
+                        path = osc_client_manager.get_path(1)  # Default to path index 1
+                        if path:
+                            success = osc_client_manager.send_message(dest_index, path.path, data_str)
+                            if success:
+                                self.output(f'✓ OSC message sent successfully\n')
+                            else:
+                                self.output(f'✗ Failed to send OSC message\n')
+                        
+                elif func_name == 'osc_tx_dest':
+                    if len(args) >= 3:
+                        dest_index = int(args[0])
+                        path_index = int(args[1])
+                        data_str = ','.join(args[2:])
+                        self.output(f'OSC: {func_name}({", ".join(args)})\n')
+                        self.output(f'✓ OSC transmit to dest {dest_index}, path {path_index}: {data_str}\n')
+                        
+                        # Try to send actual OSC message
+                        path = osc_client_manager.get_path(path_index)
+                        if path:
+                            success = osc_client_manager.send_message(dest_index, path.path, data_str)
+                            if success:
+                                self.output(f'✓ OSC message sent successfully\n')
+                            else:
+                                self.output(f'✗ Failed to send OSC message\n')
+                else:
+                    self.output(f'Unknown OSC command: {func_name}\n')
+                    
+            else:
+                self.output(f'Invalid OSC command format: {cmd}\n')
+                
+        except (ValueError, IndexError) as e:
+            self.output(f'Error parsing OSC command: {e}\n')
+            self.output(f'Command: {cmd}\n')
+
+    def iii_event(self, line, evt, args):
+        """Handle iii device events"""
+        self.output(f'iii_event: {evt}({", ".join(args)})\n')
 
     # these come from:
     # https://github.com/prompt-toolkit/python-prompt-toolkit/blob/5c3d13eb849885bc4c1a2553ea6f81e6272f84c9/prompt_toolkit/key_binding/bindings/scroll.py#L147
@@ -384,24 +478,28 @@ log_config = {
     },
 }
 
-def main(script=None, use_theme=True):
+async def main_async(script=None, use_theme=True):
     try:
         logging.config.dictConfig(log_config)
     except ValueError:
         print('could not configure file logging (insufficient permissions?)')
 
-    loop = asyncio.get_event_loop()
-    use_asyncio_event_loop()
     with patch_stdout():
         with Deviceiii() as iii:
             shell = Diii(iii, use_theme)
 
-            server = DiiiServer(shell.repl, 'localhost', 6666)
+            server = DiiiServer(shell.repl, 'localhost', 6666, 'localhost', 6667)
             iii.reconnect(err_event=True)
+            
             background_task = asyncio.gather(
                 shell.background(),
                 server.listen(),
                 return_exceptions=True,
             )
-            loop.run_until_complete(shell.foreground())
+            await shell.foreground()
             background_task.cancel()
+
+def main(script=None, use_theme=True):
+    loop = asyncio.get_event_loop()
+    use_asyncio_event_loop()
+    loop.run_until_complete(main_async(script, use_theme))
